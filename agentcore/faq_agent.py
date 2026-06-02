@@ -10,8 +10,15 @@ from langchain_groq import ChatGroq
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 
 
+def _required_env(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is required and cannot be empty")
+    return value
+
+
 def _retrieval_url() -> str:
-    url = os.getenv("RETRIEVAL_SERVICE_URL")
+    url = os.getenv("RETRIEVAL_SERVICE_URL", "").strip()
     if not url:
         raise RuntimeError("RETRIEVAL_SERVICE_URL is required")
     return url.rstrip("/")
@@ -67,14 +74,22 @@ Guidelines:
 """
 
 
-def build_agent():
+def build_agent(checkpointer: Any | None = None, store: Any | None = None):
     model = ChatGroq(
-        model=os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL),
+        model=os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL,
         temperature=0,
-        api_key=os.getenv("GROQ_API_KEY"),
+        api_key=_required_env("GROQ_API_KEY"),
     )
+
+    agent_kwargs: dict[str, Any] = {}
+    if checkpointer is not None:
+        agent_kwargs["checkpointer"] = checkpointer
+    if store is not None:
+        agent_kwargs["store"] = store
+
     return create_agent(
         model=model,
         tools=[search_faq, search_detailed_faq, reformulate_query],
         system_prompt=SYSTEM_PROMPT,
+        **agent_kwargs,
     )

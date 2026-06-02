@@ -1,5 +1,7 @@
 import csv
 import os
+import sys
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -74,6 +76,77 @@ class ProjectContractsTest(unittest.TestCase):
         )
         response.raise_for_status.assert_called_once_with()
         self.assertEqual(data, {"context": "FAQ answer context"})
+
+    def test_required_env_rejects_blank_values(self):
+        from agentcore import faq_agent
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": " "}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "GROQ_API_KEY"):
+                faq_agent._required_env("GROQ_API_KEY")
+
+    def test_memory_components_are_optional_without_memory_id(self):
+        from agentcore.memory import build_memory_components
+
+        with patch.dict(os.environ, {}, clear=True):
+            memory = build_memory_components()
+
+        self.assertIsNone(memory.checkpointer)
+        self.assertIsNone(memory.store)
+        self.assertIsNone(memory.memory_id)
+        self.assertFalse(memory.enabled)
+
+    def test_memory_components_can_be_required(self):
+        from agentcore.memory import build_memory_components
+
+        with patch.dict(os.environ, {"AGENTCORE_MEMORY_REQUIRED": "1"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "AGENTCORE_MEMORY_ID"):
+                build_memory_components()
+
+    def test_memory_components_use_configured_memory_id(self):
+        from agentcore.memory import build_memory_components
+
+        module = types.ModuleType("langgraph_checkpoint_aws")
+
+        class FakeSaver:
+            def __init__(self, memory_id):
+                self.memory_id = memory_id
+
+        class FakeStore:
+            def __init__(self, memory_id):
+                self.memory_id = memory_id
+
+        module.AgentCoreMemorySaver = FakeSaver
+        module.AgentCoreMemoryStore = FakeStore
+
+        with (
+            patch.dict(os.environ, {"AGENTCORE_MEMORY_ID": "memory-123"}, clear=True),
+            patch.dict(sys.modules, {"langgraph_checkpoint_aws": module}),
+        ):
+            memory = build_memory_components()
+
+        self.assertEqual(memory.checkpointer.memory_id, "memory-123")
+        self.assertEqual(memory.store.memory_id, "memory-123")
+        self.assertEqual(memory.memory_id, "memory-123")
+        self.assertTrue(memory.enabled)
+
+    def test_invocation_config_maps_actor_and_thread_ids(self):
+        from agentcore.memory import invocation_config_from_payload
+
+        config = invocation_config_from_payload({
+            "actor_id": "customer-7",
+            "thread_id": "thread-9",
+        })
+
+        self.assertEqual(config["configurable"]["actor_id"], "customer-7")
+        self.assertEqual(config["configurable"]["thread_id"], "thread-9")
+
+    def test_invocation_config_uses_session_id_as_thread_fallback(self):
+        from agentcore.memory import invocation_config_from_payload
+
+        config = invocation_config_from_payload({"session_id": "session-4"})
+
+        self.assertEqual(config["configurable"]["actor_id"], "default-user")
+        self.assertEqual(config["configurable"]["thread_id"], "session-4")
 
 
 if __name__ == "__main__":

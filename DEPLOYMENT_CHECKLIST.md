@@ -10,10 +10,12 @@ Latest confirmed deployment:
 - AgentCore runtime ARN: `arn:aws:bedrock-agentcore:ap-south-1:645804193243:runtime/agentcore_rag_CS-HW2iwm4mSV`
 - Latest Direct Code Deploy package size: `35.51 MB`
 - Hugging Face `/health`, Hugging Face `/search`, and AgentCore end-to-end smoke tests passed.
+- AgentCore memory is enabled with `agentcore_CS_memory-J0K53X8K03` after adding runtime role memory permissions.
 
 ## 1. Confirm Local Inputs
 
 - `.env` has `GROQ_API_KEY`.
+- `.env` has `AGENTCORE_MEMORY_ID` and `AGENTCORE_MEMORY_REQUIRED=1` when deploying memory.
 - `.env` has `HF_TOKEN` with write access if you need to upload Space changes.
 - AWS credentials work in `ap-south-1`.
 - `agentcore/requirements.txt` does not include FAISS, sentence-transformers, Torch, or Transformers.
@@ -100,10 +102,34 @@ Configure Direct Code Deploy:
 set -a
 source .env
 set +a
+```
 
+Confirm required env vars are present:
+
+```bash
+.venv/bin/python - <<'PY'
+import os
+
+required = ["GROQ_API_KEY", "RETRIEVAL_SERVICE_URL"]
+if os.getenv("AGENTCORE_MEMORY_REQUIRED", "").strip() in {"1", "true", "yes"}:
+    required.append("AGENTCORE_MEMORY_ID")
+
+missing = [name for name in required if not os.getenv(name, "").strip()]
+if missing:
+    raise SystemExit(f"Missing required env vars: {', '.join(missing)}")
+
+print("Required deploy env vars are set.")
+memory_id = os.getenv("AGENTCORE_MEMORY_ID", "").strip()
+print(f"AGENTCORE_MEMORY_ID={memory_id or '<not set>'}")
+PY
+```
+
+Configure:
+
+```bash
 AWS_REGION=ap-south-1 AGENTCORE_SUPPRESS_RECOMMENDATION=1 \
 .venv/bin/agentcore configure \
-  --entrypoint ./01_agentcore_runtime.py \
+  --entrypoint ./original_spec/01_agentcore_runtime.py \
   --name agentcore_rag_CS \
   --region ap-south-1 \
   --deployment-type direct_code_deploy \
@@ -121,10 +147,39 @@ AWS_REGION=ap-south-1 AGENTCORE_SUPPRESS_RECOMMENDATION=1 \
   --env "GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-20b}" \
   --env "RETRIEVAL_SERVICE_URL=https://rohanv52-agentcore-rag-faq.hf.space" \
   --env "RETRIEVAL_TIMEOUT_SECONDS=${RETRIEVAL_TIMEOUT_SECONDS:-20}" \
+  --env "AGENTCORE_MEMORY_ID=${AGENTCORE_MEMORY_ID}" \
+  --env "AGENTCORE_MEMORY_REQUIRED=${AGENTCORE_MEMORY_REQUIRED:-1}" \
   --auto-update-on-conflict
 ```
 
+If using the console-created memory `agentcore_CS_memory-J0K53X8K03`, grant the runtime role access:
+
+```bash
+aws iam put-role-policy \
+  --role-name AmazonBedrockAgentCoreSDKRuntime-ap-south-1-f0b4ac9dea \
+  --policy-name AgentCoreMemoryAccess-agentcore-CS-memory \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "bedrock-agentcore:ListEvents",
+          "bedrock-agentcore:CreateEvent",
+          "bedrock-agentcore:GetMemoryRecord",
+          "bedrock-agentcore:RetrieveMemoryRecords"
+        ],
+        "Resource": "arn:aws:bedrock-agentcore:ap-south-1:645804193243:memory/agentcore_CS_memory-J0K53X8K03"
+      }
+    ]
+  }'
+```
+
 Expected result: deployment package stays small. The latest successful package was `35.51 MB`.
+
+If CloudWatch shows `AGENTCORE_MEMORY_ID is required when memory is enabled`, the deploy environment was missing `AGENTCORE_MEMORY_ID`. Add it to `.env`, reload `.env`, rerun the env check, and deploy again.
+
+If CloudWatch shows `AccessDeniedException` for `bedrock-agentcore:ListEvents`, the runtime execution role needs the memory IAM policy above.
 
 ## 5. Smoke Test AgentCore End-to-End
 
@@ -138,6 +193,22 @@ AWS_REGION=ap-south-1 AGENTCORE_SUPPRESS_RECOMMENDATION=1 \
 ```
 
 Expected result: the answer should mention buying a region-specific roaming pack and enabling roaming in device settings.
+
+Smoke test memory continuity:
+
+```bash
+AWS_REGION=ap-south-1 AGENTCORE_SUPPRESS_RECOMMENDATION=1 \
+.venv/bin/agentcore invoke \
+  '{"prompt":"Tell me about roaming activations.","actor_id":"demo-user","thread_id":"roaming-demo"}' \
+  --agent agentcore_rag_CS
+
+AWS_REGION=ap-south-1 AGENTCORE_SUPPRESS_RECOMMENDATION=1 \
+.venv/bin/agentcore invoke \
+  '{"prompt":"Activate it for Seattle, WA.","actor_id":"demo-user","thread_id":"roaming-demo"}' \
+  --agent agentcore_rag_CS
+```
+
+Expected result: both responses include `"memory_enabled": true`, and the second response understands that "it" refers to roaming activation.
 
 ## 6. Planned Chatbot UI
 

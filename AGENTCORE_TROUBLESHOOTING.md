@@ -10,7 +10,7 @@ The project started as a local LangChain RAG agent that:
 - builds local embeddings with `sentence-transformers/all-MiniLM-L6-v2`
 - stores/searches chunks with FAISS
 - calls Groq through `langchain-groq`
-- exposes the agent through `BedrockAgentCoreApp` in `01_agentcore_runtime.py`
+- exposes the agent through `BedrockAgentCoreApp` in `original_spec/01_agentcore_runtime.py`
 
 The important dependency chain is:
 
@@ -54,7 +54,7 @@ Reconfigure AgentCore using `ap-south-1`:
 
 ```bash
 .venv/bin/agentcore configure \
-  --entrypoint ./01_agentcore_runtime.py \
+  --entrypoint ./original_spec/01_agentcore_runtime.py \
   --name agentcore_rag_CS \
   --region ap-south-1 \
   --deployment-type container \
@@ -98,7 +98,7 @@ Either reconfigure with:
 
 ```bash
 .venv/bin/agentcore configure \
-  --entrypoint ./01_agentcore_runtime.py \
+  --entrypoint ./original_spec/01_agentcore_runtime.py \
   --name agentcore_rag_CS \
   --region ap-south-1 \
   --deployment-type container \
@@ -249,7 +249,7 @@ Direct Code Deploy avoids Docker/ECR and therefore avoids the container image-si
 
 ```bash
 .venv/bin/agentcore configure \
-  --entrypoint ./01_agentcore_runtime.py \
+  --entrypoint ./original_spec/01_agentcore_runtime.py \
   --name agentcore_rag_CS \
   --region ap-south-1 \
   --deployment-type direct_code_deploy \
@@ -448,3 +448,29 @@ Planned UI:
 
 - There is no ChatGPT-style customer-care UI yet.
 - The roadmap now includes a future UI with a question input and answer display that calls the deployed AgentCore runtime.
+
+## 10. AgentCore Memory Operational Fixes
+
+AgentCore memory was later added without reintroducing heavy retrieval dependencies into the runtime.
+
+Implemented memory files:
+
+- `agentcore/memory.py`
+- `original_spec/01_agentcore_runtime.py`
+- `agentcore/requirements.txt`
+
+Memory resource:
+
+```text
+agentcore_CS_memory-J0K53X8K03
+```
+
+The main issues encountered were operational rather than Hugging Face related:
+
+- Blank `GROQ_API_KEY` caused Groq to receive an invalid `Bearer ` header.
+- Missing `AGENTCORE_MEMORY_ID` caused memory to be disabled or, after adding a guard, startup failure.
+- The runtime execution role lacked `bedrock-agentcore:ListEvents` on the configured memory resource.
+
+The runtime now returns `memory_enabled` in invoke responses so memory deployment state is visible immediately.
+
+See `AGENTCORE_MEMORY_TROUBLESHOOTING.md` for the detailed error sequence and fixes.
